@@ -19,6 +19,9 @@ metadata and licenses, runs Ruff and package tests against an installed wheel,
 and installs each distribution into a separate fresh consumer environment.
 Optional database/service integrations require their documented fixtures.
 
+CI builds and tests the distributions on Ubuntu. The macOS job installs the
+same validated wheel and checks its version, imports, and plugin entry points.
+
 Publish any newly required SDK version before the plugin. Compatible Core or SDK
 updates alone do not require a plugin release. The coordinated order and native CLI channels are documented in
 [Toolframe's release guide](https://github.com/toolframe/toolframe-core/blob/main/docs/releasing.md).
