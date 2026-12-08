@@ -32,6 +32,8 @@ try:
     from toolframe_core.config import ConfigFile, atomic_write
     from toolframe_core.host import Host
 except ImportError as error:  # pragma: no cover - exercised only in incomplete envs
+    if os.environ.get("TOOLFRAME_AUDIT_CORE_TESTS") == "1":
+        raise
     pytest.skip(f"Toolframe Core is unavailable: {error}", allow_module_level=True)
 
 
@@ -57,6 +59,8 @@ def _wheel(prefix: str, wheelhouse: Path = WHEELHOUSE) -> Path:
 def wheelhouse() -> Path:
     """Build exact local wheels so Core workers never use a live checkout."""
 
+    if configured := os.environ.get("TOOLFRAME_AUDIT_CORE_WHEELHOUSE"):
+        return Path(configured).resolve(strict=True)
     uv = shutil.which("uv")
     if uv is None:
         pytest.fail("uv is required for real Core acceptance tests")

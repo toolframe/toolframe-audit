@@ -41,13 +41,12 @@ The smoke script inspects wheel metadata and assets, then creates an isolated
 temporary environment and imports the installed public package and entry point.
 It verifies that development-only fixture sources remain outside the wheel.
 
-## Optional local Core acceptance
+## Core acceptance
 
-Integrated acceptance requires matching local Core, SDK, and storage-provider
-checkouts. These are local-development commands only; they do not describe a
-published dependency URL or a release test result. From the Audit repository,
-install the sibling sources in editable form and use a fresh temporary
-application directory and dynamically selected ports:
+The [release validation command](releasing.md#validate) runs these scenarios with
+published Core and plugin fixtures and the candidate Audit wheel. To exercise
+sibling development revisions, install the local Core, SDK and SQLite provider as
+above. Put the Auth and Dashboard Auth checkouts beside Audit and run:
 
 ```sh
 TOOLFRAME_AUDIT_CORE_TESTS=1 .venv/bin/pytest -q tests/test_core.py

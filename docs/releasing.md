@@ -17,10 +17,12 @@ The output must be new or empty. Before dependencies are published, append
 `--wheelhouse /path/to/matching-wheels`. The check builds wheel and sdist, checks
 metadata and licenses, runs Ruff and package tests against an installed wheel,
 and installs each distribution into a separate fresh consumer environment.
-Optional database/service integrations require their documented fixtures.
 
-CI builds and tests the distributions on Ubuntu. The macOS job installs the
-same validated wheel and checks its version, imports, and plugin entry points.
+Ubuntu runs all package tests, including the five Core worker scenarios. They
+install the candidate Audit wheel with the SQLite and authentication plugins
+and the outbox producer fixture in disposable applications. A skipped test
+fails package validation. The macOS job installs the same validated wheel and
+checks its version, imports, and declared entry points.
 
 Publish any newly required SDK version before the plugin. Compatible Core or SDK
 updates alone do not require a plugin release. The coordinated order and native CLI channels are documented in
