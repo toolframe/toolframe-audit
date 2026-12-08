@@ -9,27 +9,61 @@ import subprocess
 import tarfile
 import tempfile
 import tomllib
+import xml.etree.ElementTree as ET
 import zipfile
 from email.parser import BytesParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = "3.14.7"
+CONSUMER_CHECK = """
+import importlib, importlib.metadata as m, json, pathlib, sys, urllib.parse
+name, version, artifact, expected_entries = sys.argv[1:]
+assert m.version(name) == version
+distribution = m.distribution(name)
+direct = json.loads(distribution.read_text('direct_url.json') or '{}')
+url = urllib.parse.urlsplit(direct['url'])
+assert url.scheme == 'file' and pathlib.Path(urllib.parse.unquote(url.path)).samefile(artifact)
+assert not direct.get('dir_info', {}).get('editable', False)
+module = importlib.import_module(name.replace('-', '_'))
+location = pathlib.Path(module.__file__).resolve()
+assert location.is_relative_to(pathlib.Path(sys.prefix).resolve())
+entries = {}
+for entry in distribution.entry_points:
+    entries.setdefault(entry.group, {})[entry.name] = entry.value
+assert entries == json.loads(expected_entries), entries
+for entry in distribution.entry_points:
+    entry.load()
+print(json.dumps({'name': name, 'version': version, 'module': str(location),
+                  'entry_points': len(distribution.entry_points)}))
+"""
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", required=True, type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--output", type=Path, help="Build and validate both distributions"
+    )
+    mode.add_argument(
+        "--check-wheel",
+        type=Path,
+        metavar="DIRECTORY",
+        help="Verify the previously built wheel in a fresh consumer environment",
+    )
+    parser.add_argument(
+        "--skip-lint", action="store_true", help="Ruff is covered by the calling CI"
+    )
     parser.add_argument("--wheelhouse", action="append", type=Path, default=[])
     parser.add_argument("--release-ref", default="")
     args = parser.parse_args()
     document = tomllib.loads((ROOT / "pyproject.toml").read_text())
     project = document["project"]
+    entries = dict(project.get("entry-points", {}))
+    if "scripts" in project:
+        entries["console_scripts"] = project["scripts"]
     if args.release_ref and args.release_ref != f"refs/tags/v{project['version']}":
         parser.error(f"Release requires refs/tags/v{project['version']}")
-    output = args.output.resolve()
-    if output.exists() and any(output.iterdir()):
-        parser.error("--output must be absent or empty")
     links = [
         part
         for path in args.wheelhouse
@@ -55,6 +89,43 @@ def main():
             run("uv", "venv", "--python", PYTHON, path)
             return path / "bin/python"
 
+        def check_consumer(name, artifact):
+            python = environment(name)
+            run(
+                "uv",
+                "pip",
+                "install",
+                "--python",
+                python,
+                "--no-sources",
+                *links,
+                artifact,
+            )
+            run("uv", "pip", "check", "--python", python)
+            run(
+                python,
+                "-I",
+                "-c",
+                CONSUMER_CHECK,
+                project["name"],
+                project["version"],
+                artifact,
+                json.dumps(entries),
+                cwd=work,
+            )
+
+        if args.check_wheel:
+            wheels = list(args.check_wheel.resolve().glob("*.whl"))
+            if len(wheels) != 1:
+                parser.error(
+                    "--check-wheel requires a directory containing exactly one wheel"
+                )
+            check_consumer("wheel-consumer", wheels[0])
+            return
+
+        output = args.output.resolve()
+        if output.exists() and any(output.iterdir()):
+            parser.error("--output must be absent or empty")
         dist = work / "dist"
         run("uv", "build", "--no-sources", "--python", PYTHON, "--out-dir", dist, ROOT)
         (wheel,) = dist.glob("*.whl")
@@ -103,6 +174,40 @@ def main():
         development = [*groups.get("dev", []), *groups.get("integration", [])]
         assert all(isinstance(item, str) for item in development)
         python = environment("tests")
+        # Supply the offline workers with the release candidate and its plugin fixtures.
+        workers = work / "worker-wheels"
+        run(
+            "uv",
+            "tool",
+            "run",
+            "--python",
+            PYTHON,
+            "--from",
+            "pip==26.3",
+            "pip",
+            "download",
+            "--only-binary=:all:",
+            "--dest",
+            workers,
+            *links,
+            "toolframe-sdk==0.4.1",
+            "toolframe-sql-sqlite==0.4.2",
+            "toolframe-auth==0.3.2",
+            "toolframe-dashboard-auth==0.2.2",
+            "hatchling>=1.27,<2",
+        )
+        shutil.copy2(wheel, workers / wheel.name)
+        run(
+            "uv",
+            "build",
+            "--no-sources",
+            "--wheel",
+            "--python",
+            PYTHON,
+            "--out-dir",
+            workers,
+            ROOT / "examples/outbox-producer",
+        )
         run(
             "uv",
             "pip",
@@ -113,9 +218,16 @@ def main():
             *links,
             requirement,
             *development,
+            "toolframe-core==0.8.5",
+            "toolframe-sql-sqlite==0.4.2",
         )
         run("uv", "pip", "check", "--python", python)
-        run(python, "-I", "-m", "ruff", "check", "src", "tests", "scripts")
+        if not args.skip_lint:
+            run(python, "-I", "-m", "ruff", "check", "src", "tests", "scripts")
+        env.update(
+            TOOLFRAME_AUDIT_CORE_TESTS="1", TOOLFRAME_AUDIT_CORE_WHEELHOUSE=str(workers)
+        )
+        report = work / "pytest.xml"
         run(
             python,
             "-I",
@@ -124,40 +236,13 @@ def main():
             "-q",
             "-p",
             "no:cacheprovider",
+            f"--junitxml={report}",
         )
+        if ET.parse(report).find(".//testcase/skipped") is not None:
+            raise SystemExit("Package validation requires every test to run")
 
-        smoke = """
-import importlib, importlib.metadata as m, json, pathlib, sys
-name, version = sys.argv[1:]
-assert m.version(name) == version
-distribution = m.distribution(name)
-direct = json.loads(distribution.read_text('direct_url.json') or '{}')
-assert not direct.get('dir_info', {}).get('editable', False)
-module = importlib.import_module(name.replace('-', '_'))
-location = pathlib.Path(module.__file__).resolve()
-assert location.is_relative_to(pathlib.Path(sys.prefix).resolve())
-for entry in distribution.entry_points:
-    if entry.group == "toolframe.plugins":
-        entry.load()
-print(json.dumps({'name': name, 'version': version, 'module': str(location),
-                  'entry_points': len(distribution.entry_points)}))
-"""
-        for name, artifact in (("wheel-consumer", wheel), ("sdist-consumer", sdist)):
-            python = environment(name)
-            run(
-                "uv",
-                "pip",
-                "install",
-                "--python",
-                python,
-                "--no-sources",
-                *links,
-                artifact,
-            )
-            run("uv", "pip", "check", "--python", python)
-            run(
-                python, "-I", "-c", smoke, project["name"], project["version"], cwd=work
-            )
+        check_consumer("wheel-consumer", wheel)
+        check_consumer("sdist-consumer", sdist)
         output.mkdir(parents=True, exist_ok=True)
         for artifact in (wheel, sdist):
             shutil.copy2(artifact, output / artifact.name)
