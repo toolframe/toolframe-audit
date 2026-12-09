@@ -6,6 +6,7 @@ import argparse
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -16,6 +17,8 @@ def main():
     parser.add_argument("--find-links", type=Path)
     arguments = parser.parse_args()
     wheel = arguments.wheel.resolve()
+    project = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    expected_version = tomllib.loads(project.read_text())["project"]["version"]
     uv = shutil.which("uv")
     if uv is None:
         raise SystemExit("uv is required for the clean wheel check")
@@ -33,7 +36,9 @@ def main():
             name.startswith(("tests/", "examples/", ".local/", "build/"))
             for name in names
         )
-        metadata = archive.read("toolframe_audit-0.2.1.dist-info/METADATA").decode()
+        metadata = archive.read(
+            f"toolframe_audit-{expected_version}.dist-info/METADATA"
+        ).decode()
         assert "Requires-Python: >=3.14" in metadata
         assert "Requires-Dist: toolframe-sdk<1,>=0.4.0" in metadata
         assert "License-Expression: Apache-2.0" in metadata
@@ -53,10 +58,11 @@ def main():
                 """
 from importlib.metadata import entry_points, version
 from importlib.resources import files
+import sys
 from toolframe_audit import drain, enqueue, outbox_migration
 from toolframe_audit.page import render
 from toolframe_audit.plugin import plugin
-assert version('toolframe-audit') == '0.2.1'
+assert version('toolframe-audit') == sys.argv[1]
 assert plugin.id == 'audit' and plugin.provider_kind is None
 assert plugin.services['audit.events'].methods['ingest'].audience == 'internal'
 assert all(not method.public_api for method in plugin.services['audit.events'].methods.values())
@@ -66,6 +72,7 @@ assert files('toolframe_audit').joinpath('docs/usage.md').read_text()
 assert any(point.name == 'audit' and point.load().id == 'audit' for point in entry_points(group='toolframe.plugins'))
 print('Clean Audit wheel import and assets passed')
 """,
+                expected_version,
             ],
             check=True,
             cwd=temporary,

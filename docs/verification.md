@@ -2,17 +2,14 @@
 
 This guide describes reproducible package checks for contributors. Run them
 from the repository root with Python 3.14 or later. The commands below use the
-project's `.venv`; generated wheels and reports stay under ignored `build/`,
-`dist/` or `.local/` directories. Until the packages are published, use matching
-sibling checkouts for local development:
+project's `.venv`. Generated wheels and reports stay under ignored `build/`,
+`dist/` or `.local/` directories.
 
 ## Package checks
 
 ```sh
 uv venv --python 3.14 .venv
-uv pip install --python .venv/bin/python --no-sources --group dev \
-  -e . ../toolframe-sdk ../toolframe-sql-sqlite ../toolframe-core ../fastapi-cordis
-uv pip install --python .venv/bin/python 'streamlit>=1.61,<2'
+uv pip install --python .venv/bin/python --no-sources --group dev -e '.[ui]'
 .venv/bin/pytest
 .venv/bin/ruff check .
 uv build --out-dir dist
@@ -27,28 +24,31 @@ working notes rather than turning them into support claims.
 
 ## Clean-wheel smoke check
 
-Build into a clean output directory, install the wheel into a fresh temporary
-environment, and import only the public package surface:
+Build into a new directory and check the installed wheel with the published SDK.
 
 ```sh
-uv build --wheel --out-dir build/wheels ../toolframe-sdk
-uv build --out-dir dist
+mkdir -p build
+wheel_dir=$(mktemp -d build/audit-wheel.XXXXXX)
+uv build --no-sources --wheel --out-dir "$wheel_dir"
 .venv/bin/python scripts/verify_wheel.py \
-  dist/toolframe_audit-0.1.0-py3-none-any.whl --find-links build/wheels
+  "$wheel_dir"/toolframe_audit-*.whl
 ```
 
 The smoke script inspects wheel metadata and assets, then creates an isolated
 temporary environment and imports the installed public package and entry point.
 It verifies that development-only fixture sources remain outside the wheel.
+To include local SDK wheels, pass `--find-links` with their directory.
 
 ## Core acceptance
 
 The [release validation command](releasing.md#validate) runs these scenarios with
 published Core and plugin fixtures and the candidate Audit wheel. To exercise
-sibling development revisions, install the local Core, SDK and SQLite provider as
-above. Put the Auth and Dashboard Auth checkouts beside Audit and run:
+sibling development revisions, put the Core, SDK, SQLite, Auth, Dashboard Auth
+and Cordis checkouts beside Audit and run:
 
 ```sh
+uv pip install --python .venv/bin/python --no-sources --group dev -e '.[ui]' \
+  ../toolframe-sdk ../toolframe-sql-sqlite ../toolframe-core ../fastapi-cordis
 TOOLFRAME_AUDIT_CORE_TESTS=1 .venv/bin/pytest -q tests/test_core.py
 ```
 

@@ -48,3 +48,4 @@ toolframe-sql-sqlite = { path = "../toolframe-sql-sqlite", editable = true }
 
 [tool.toolframe-compatibility]
 test-dependencies = ["httpx>=0.28,<1", "tomlkit>=0.13,<1", "streamlit==1.61.0"]
+application-dependencies = ["toolframe-auth>=0.3,<1", "toolframe-dashboard-auth>=0.2,<1"]
