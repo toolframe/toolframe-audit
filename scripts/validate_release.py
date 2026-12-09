@@ -14,6 +14,8 @@ import zipfile
 from email.parser import BytesParser
 from pathlib import Path
 
+import ci_dependencies
+
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = "3.14.7"
 CONSUMER_CHECK = """
@@ -55,8 +57,18 @@ def main():
         "--skip-lint", action="store_true", help="Ruff is covered by the calling CI"
     )
     parser.add_argument("--wheelhouse", action="append", type=Path, default=[])
+    parser.add_argument(
+        "--selection-dir",
+        type=Path,
+        help="Save or consume the PyPI selections for this candidate",
+    )
     parser.add_argument("--release-ref", default="")
     args = parser.parse_args()
+    distribution_dir = (args.output or args.check_wheel).resolve()
+    saved = (
+        args.selection_dir
+        or distribution_dir.with_name(distribution_dir.name + "-pypi")
+    ).resolve()
     document = tomllib.loads((ROOT / "pyproject.toml").read_text())
     project = document["project"]
     entries = dict(project.get("entry-points", {}))
@@ -120,6 +132,11 @@ def main():
                 parser.error(
                     "--check-wheel requires a directory containing exactly one wheel"
                 )
+            env["UV_CONSTRAINT"] = str(
+                ci_dependencies.constraints(
+                    saved / "latest", wheels[0], work / "published.txt"
+                )
+            )
             check_consumer("wheel-consumer", wheels[0])
             return
 
@@ -130,6 +147,17 @@ def main():
         run("uv", "build", "--no-sources", "--python", PYTHON, "--out-dir", dist, ROOT)
         (wheel,) = dist.glob("*.whl")
         (sdist,) = dist.glob("*.tar.gz")
+        if saved.exists() and any(saved.iterdir()):
+            parser.error(
+                "The directory for new PyPI selections must be absent or empty"
+            )
+        selections = work / "pypi"
+        for mode in ("latest", "application"):
+            ci_dependencies.resolve(selections / mode, wheel, mode)
+        latest = ci_dependencies.constraints(
+            selections / "latest", wheel, work / "published.txt"
+        )
+        env["UV_CONSTRAINT"] = str(latest)
         with zipfile.ZipFile(wheel) as bundle:
             names = bundle.namelist()
             metadata = BytesParser().parsebytes(
@@ -174,8 +202,45 @@ def main():
         development = [*groups.get("dev", []), *groups.get("integration", [])]
         assert all(isinstance(item, str) for item in development)
         python = environment("tests")
-        # Supply the offline workers with the release candidate and its plugin fixtures.
+        run(
+            "uv",
+            "pip",
+            "install",
+            "--python",
+            python,
+            "--no-sources",
+            *links,
+            requirement,
+            *[req for req in development if not req.startswith("toolframe-core")],
+        )
+        run("uv", "pip", "check", "--python", python)
+        if not args.skip_lint:
+            run(python, "-I", "-m", "ruff", "check", "src", "tests", "scripts")
+
+        def require_tests(interpreter, label, *args):
+            report = work / f"{label}.xml"
+            run(
+                interpreter,
+                "-I",
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                f"--junitxml={report}",
+                *args,
+            )
+            if ET.parse(report).find(".//testcase/skipped") is not None:
+                raise SystemExit(f"{label} validation requires every test to run")
+
+        require_tests(python, "package", "--ignore=tests/test_core.py")
+        application = selections / "application"
+        pinned = ci_dependencies.constraints(
+            application, wheel, work / "application.txt", application=True
+        )
+        env["UV_CONSTRAINT"] = str(pinned)
         workers = work / "worker-wheels"
+        workers.mkdir()
         run(
             "uv",
             "tool",
@@ -189,11 +254,11 @@ def main():
             "--only-binary=:all:",
             "--dest",
             workers,
+            "--constraint",
+            pinned,
             *links,
-            "toolframe-sdk==0.4.1",
-            "toolframe-sql-sqlite==0.4.2",
-            "toolframe-auth==0.3.2",
-            "toolframe-dashboard-auth==0.2.2",
+            *document["tool"]["toolframe-compatibility"]["application-dependencies"],
+            "toolframe-sql-sqlite",
             "hatchling>=1.27,<2",
         )
         shutil.copy2(wheel, workers / wheel.name)
@@ -208,41 +273,36 @@ def main():
             workers,
             ROOT / "examples/outbox-producer",
         )
+        core = environment("core-tests")
         run(
             "uv",
             "pip",
             "install",
             "--python",
-            python,
+            core,
             "--no-sources",
             *links,
-            requirement,
+            wheel,
             *development,
-            "toolframe-core==0.8.5",
-            "toolframe-sql-sqlite==0.4.2",
         )
-        run("uv", "pip", "check", "--python", python)
-        if not args.skip_lint:
-            run(python, "-I", "-m", "ruff", "check", "src", "tests", "scripts")
+        run("uv", "pip", "check", "--python", core)
         env.update(
             TOOLFRAME_AUDIT_CORE_TESTS="1", TOOLFRAME_AUDIT_CORE_WHEELHOUSE=str(workers)
         )
-        report = work / "pytest.xml"
-        run(
-            python,
-            "-I",
-            "-m",
-            "pytest",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            f"--junitxml={report}",
-        )
-        if ET.parse(report).find(".//testcase/skipped") is not None:
-            raise SystemExit("Package validation requires every test to run")
+        # Core installs the verified offline wheelhouse with its own pylock.toml.
+        env.pop("UV_CONSTRAINT")
+        require_tests(core, "core", "tests/test_core.py")
+        env["UV_CONSTRAINT"] = str(latest)
 
         check_consumer("wheel-consumer", wheel)
         check_consumer("sdist-consumer", sdist)
+        hashes = {
+            p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (wheel, sdist)
+        }
+        (selections / "SHA256SUMS").write_text(
+            "".join(f"{digest}  {filename}\n" for filename, digest in hashes.items())
+        )
+        shutil.copytree(selections, saved, dirs_exist_ok=True)
         output.mkdir(parents=True, exist_ok=True)
         for artifact in (wheel, sdist):
             shutil.copy2(artifact, output / artifact.name)
@@ -252,10 +312,7 @@ def main():
                     "package": project["name"],
                     "version": project["version"],
                     "passed": True,
-                    "sha256": {
-                        p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                        for p in (wheel, sdist)
-                    },
+                    "sha256": hashes,
                 },
                 indent=2,
             )

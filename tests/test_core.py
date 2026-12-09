@@ -106,7 +106,7 @@ def wheelhouse() -> Path:
 async def operate(host: Host, action: str, **params: Any) -> dict[str, Any]:
     operation = await host.submit(action, params)
     result = await host.wait_operation(operation["id"])
-    assert result["status"] == "succeeded", result
+    assert result["status"] == "succeeded", result.get("error") or result
     return result
 
 

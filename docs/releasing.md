@@ -13,12 +13,16 @@ Run from the repository with Python 3.14.7 and uv 0.12.8:
 python3.14 scripts/validate_release.py --output build/release-dist
 ```
 
-The output must be new or empty. Before dependencies are published, append
-`--wheelhouse /path/to/matching-wheels`. The check builds wheel and sdist, checks
-metadata and licenses, runs Ruff and package tests against an installed wheel,
-and installs each distribution into a separate fresh consumer environment.
+The output directory and its `-pypi` sibling must be new or empty. The latter
+holds a manifest of selected PyPI package versions and wheel SHA-256 hashes.
+Ubuntu resolves compatible stable releases and verifies the candidate wheel
+and sdist in fresh consumer environments. macOS and the latest SDK check
+consume the same candidate and verified PyPI wheels. The minimum SDK check
+uses the declared lower bound. Before upload, the publish job checks the wheel and sdist against the
+producer’s `SHA256SUMS` and rejects extra files.
 
-Ubuntu runs all package tests, including the five Core worker scenarios. They
+Ubuntu checks the package against the current compatible SDK. Five Core
+worker scenarios use a separate selection that honors Core’s SDK requirement. They
 install the candidate Audit wheel with the SQLite and authentication plugins
 and the outbox producer fixture in disposable applications. A skipped test
 fails package validation. The macOS job installs the same validated wheel and
@@ -45,12 +49,6 @@ If publishing from another owner, use that actual owner in the publisher binding
 Follow [PyPI's Trusted Publishing guide](https://docs.pypi.org/trusted-publishers/using-a-publisher/).
 Only the publishing job receives `id-token: write`; no PyPI API-token secret is
 needed. Configure environment reviewers and release-tag protections as appropriate.
-
-Jobs that fetch sibling repositories support the optional read-only
-`TOOLFRAME_READ_TOKEN` GitHub secret. It must be able to read those repositories
-while they are private. Public siblings require no extra token; secrets are not
-available to untrusted fork PRs. `TOOLFRAME_REPOSITORY_OWNER` overrides the trusted
-sibling owner where the workflow exposes that variable.
 
 ## Publish and verify
 

@@ -18,7 +18,7 @@ Browse it in Dashboard, query a read-only MCP tool, or export JSONL pages.
 In a running [Toolframe application](https://github.com/toolframe/toolframe-core#readme) with an active SQL provider:
 
 ```sh
-toolframe --home APP plugin add pypi:toolframe-audit==0.2.1 --enable
+toolframe --home APP plugin add pypi:toolframe-audit --enable
 ```
 
 ```sh
