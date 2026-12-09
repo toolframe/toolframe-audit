@@ -17,9 +17,12 @@ The output directory and its `-pypi` sibling must be new or empty. The latter
 holds a manifest of selected PyPI package versions and wheel SHA-256 hashes.
 Ubuntu resolves compatible stable releases and verifies the candidate wheel
 and sdist in fresh consumer environments. macOS and the latest SDK check
-consume the same candidate and verified PyPI wheels. The minimum SDK check
-uses the declared lower bound. Before upload, the publish job checks the wheel and sdist against the
-producer’s `SHA256SUMS` and rejects extra files.
+consume the same candidate and verified PyPI wheels. The minimum SDK check uses
+the declared lower bound. Its SQLite provider and the Core application's provider
+come from the same selection as the latest SDK check, or an earlier compatible
+release if the SDK constraints require one. When two checks select the same
+version, their wheel hashes must match. Before upload, the publish job checks
+the wheel and sdist against the producer’s `SHA256SUMS` and rejects extra files.
 
 Ubuntu checks the package against the current compatible SDK. Five Core
 worker scenarios use a separate selection that honors Core’s SDK requirement. They

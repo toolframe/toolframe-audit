@@ -1,6 +1,7 @@
 """Select and consume the published Toolframe dependencies of a candidate wheel."""
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -12,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts/pypi_selection.py"
 
 
-def resolve(directory, wheel, mode):
+def resolve(directory, wheel, mode, *, base=None):
     config = tomllib.loads((ROOT / "pyproject.toml").read_text())
     groups = config.get("dependency-groups", {})
     settings = config.get("tool", {}).get("toolframe-compatibility", {})
@@ -27,6 +28,24 @@ def resolve(directory, wheel, mode):
     else:
         requirements = [r for r in requirements if not r.startswith("toolframe-core")]
         requirements.extend(settings.get("test-dependencies", ()))
+    baseline = {}
+    if base is not None:
+        subprocess.run(
+            [
+                sys.executable,
+                HELPER,
+                "verify",
+                "--directory",
+                base,
+                "--candidate-wheel",
+                wheel,
+            ],
+            check=True,
+        )
+        baseline = json.loads((base / "selection.json").read_text())["packages"]
+        requirements.extend(
+            f"{name}<={release['version']}" for name, release in baseline.items()
+        )
     if mode == "minimum":
         (sdk,) = [
             r
@@ -38,6 +57,17 @@ def resolve(directory, wheel, mode):
     for requirement in requirements:
         args.extend(("--requirement", requirement))
     subprocess.run(args, check=True)
+    if baseline:
+        resolved = json.loads((directory / "selection.json").read_text())["packages"]
+        for name, release in baseline.items():
+            current = resolved[name]
+            if (
+                current["version"] == release["version"]
+                and current["files"] != release["files"]
+            ):
+                raise ValueError(
+                    f"The {mode} selection changed the verified wheels for {name}"
+                )
 
 
 def constraints(directory, wheel, destination, *, application=False):
@@ -69,11 +99,20 @@ def main():
         "--resolve", action="store_true", help="Create a fresh PyPI selection"
     )
     parser.add_argument("--sdk-driver", type=Path)
+    parser.add_argument(
+        "--base-selection",
+        type=Path,
+        help="Bound shared dependencies to this verified selection",
+    )
     parser.add_argument("--report", type=Path)
     parser.add_argument("--constraints", type=Path)
     args = parser.parse_args()
+    if args.base_selection and (not args.resolve or args.mode == "latest"):
+        parser.error(
+            "--base-selection is for resolving a minimum or application selection"
+        )
     if args.resolve:
-        resolve(args.directory, args.wheel, args.mode)
+        resolve(args.directory, args.wheel, args.mode, base=args.base_selection)
     if args.constraints:
         constraints(
             args.directory,

@@ -20,8 +20,8 @@ permissions:
 
 jobs:
   wheel:
-    name: Build the shared compatibility wheel
-    if: github.event_name != 'schedule' && !inputs.wheel-artifact
+    name: Prepare the shared wheel and SDK selections
+    if: github.event_name != 'schedule' && (!inputs.wheel-artifact || !inputs.selection-artifact)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -35,11 +35,36 @@ jobs:
         with:
           version: '0.12.8'
           enable-cache: false
-      - run: uv build --no-sources --wheel --out-dir build/compatibility-wheel
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - if: inputs.wheel-artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ inputs.wheel-artifact }}
+          path: build/compatibility-wheel
+      - if: ${{ !inputs.wheel-artifact }}
+        run: uv build --no-sources --wheel --out-dir build/compatibility-wheel
+      - if: ${{ !inputs.wheel-artifact }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: compatibility-wheel
           path: build/compatibility-wheel/*.whl
+          if-no-files-found: error
+          retention-days: 7
+      - name: Select shared dependencies for both SDK endpoints
+        if: ${{ !inputs.selection-artifact }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          wheels=(build/compatibility-wheel/toolframe_audit-*.whl)
+          test "${#wheels[@]}" = 1
+          python scripts/ci_dependencies.py --resolve --mode latest --wheel "${wheels[0]}" \
+            --directory build/pypi/latest
+          python scripts/ci_dependencies.py --resolve --mode minimum --wheel "${wheels[0]}" \
+            --directory build/pypi/minimum --base-selection build/pypi/latest
+      - if: ${{ !inputs.selection-artifact }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: compatibility-selection
+          path: build/pypi
           if-no-files-found: error
           retention-days: 7
 
@@ -49,7 +74,8 @@ jobs:
     if: >-
       ${{ !cancelled() &&
           (needs.wheel.result == 'success' ||
-           (needs.wheel.result == 'skipped' && (inputs.wheel-artifact != '' || github.event_name == 'schedule'))) }}
+           (needs.wheel.result == 'skipped' && (github.event_name == 'schedule' ||
+            (inputs.wheel-artifact != '' && inputs.selection-artifact != '')))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -76,11 +102,11 @@ jobs:
       - name: Build the weekly candidate
         if: "!inputs.wheel-artifact && github.event_name == 'schedule'"
         run: uv build --no-sources --wheel --out-dir build/compatibility-wheel
-      - name: Download the package validation selection
-        if: inputs.selection-artifact && matrix.sdk == 'latest'
+      - name: Download the verified SDK selections
+        if: inputs.selection-artifact || github.event_name != 'schedule'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: ${{ inputs.selection-artifact }}
+          name: ${{ inputs.selection-artifact || 'compatibility-selection' }}
           path: build/pypi
       - name: Check out the SDK compatibility test driver
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,13 +119,13 @@ jobs:
         shell: bash
         env:
           SDK_MODE: ${{ matrix.sdk }}
-          SELECTION_ARTIFACT: ${{ inputs.selection-artifact }}
+          SELECT_WEEKLY: ${{ github.event_name == 'schedule' && !inputs.selection-artifact }}
         run: |
           shopt -s nullglob
           wheels=(build/compatibility-wheel/toolframe_audit-*.whl)
           test "${#wheels[@]}" = 1
           selection=()
-          if [[ "$SDK_MODE" == minimum || -z "$SELECTION_ARTIFACT" ]]; then
+          if [[ "$SELECT_WEEKLY" == true ]]; then
             selection+=(--resolve)
           fi
           python scripts/ci_dependencies.py --mode "$SDK_MODE" --wheel "${wheels[0]}" \

@@ -152,8 +152,11 @@ def main():
                 "The directory for new PyPI selections must be absent or empty"
             )
         selections = work / "pypi"
-        for mode in ("latest", "application"):
-            ci_dependencies.resolve(selections / mode, wheel, mode)
+        ci_dependencies.resolve(selections / "latest", wheel, "latest")
+        for mode in ("minimum", "application"):
+            ci_dependencies.resolve(
+                selections / mode, wheel, mode, base=selections / "latest"
+            )
         latest = ci_dependencies.constraints(
             selections / "latest", wheel, work / "published.txt"
         )
