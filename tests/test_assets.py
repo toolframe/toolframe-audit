@@ -11,6 +11,7 @@ from toolframe_audit.plugin import INGEST_INPUT, LIST_OUTPUT, plugin
 def test_contracts_scopes_and_packaged_assets():
     assert plugin.id == "audit" and plugin.kind == "business"
     assert plugin.provider_kind is None
+    assert plugin.config_schema["properties"]["max_events"]["x-toolframe-env"] is True
     methods = plugin.services["audit.events"].methods
     assert methods["ingest"].audience == "internal"
     assert not methods["ingest"].required_scopes

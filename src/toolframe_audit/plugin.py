@@ -127,6 +127,7 @@ plugin = PluginDefinition(
                 "minimum": 1,
                 "maximum": 1_000_000,
                 "default": 100_000,
+                "x-toolframe-env": True,
             }
         }
     ),
