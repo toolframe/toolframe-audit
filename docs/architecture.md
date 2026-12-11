@@ -52,8 +52,13 @@ state are stored in the managed SQL store and survive reload, disable, and
 restart. SQLite and PostgreSQL migration SQL are packaged; PostgreSQL runtime
 support requires separate verification.
 
-The configured `max_events` capacity defaults to 100,000 and accepts values
-from 1 through 1,000,000. New events are rejected when retained capacity is
+Set `max_events` in `[plugins.audit.config]` in `toolframe.toml` to bound
+retained events. It accepts integers from 1 through 1,000,000 and defaults to
+100,000. Set `TOOLFRAME_PLUGIN__AUDIT__MAX_EVENTS` in Core's environment to
+override the TOML value. This requires a Core version that resolves
+`x-toolframe-env` and an Audit version that marks `max_events`.
+
+New events are rejected when retained capacity is
 full, while producer outbox records remain available for retry. Accepted
 duplicates do not consume capacity.
 
