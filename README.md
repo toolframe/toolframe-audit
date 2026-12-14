@@ -13,6 +13,8 @@
 Keep durable event history from trusted Toolframe plugins.
 Browse it in Dashboard, query a read-only MCP tool, or export JSONL pages.
 
+[Toolframe Docs](https://toolframe.github.io/toolframe-docs/) · [Filter and export audit events](https://toolframe.github.io/toolframe-docs/plugins/audit/)
+
 ## Quick start
 
 In a running [Toolframe application](https://github.com/toolframe/toolframe-core#readme) with an active SQL provider:
